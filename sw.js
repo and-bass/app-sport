@@ -1,5 +1,5 @@
-// App Sport: service worker. L'app si apre anche senza rete; i dati non passano da qui.
-const VERSIONE = 'app-sport-prova-1';
+// App Sport: service worker. Sorgente nel vault: 08-SPORT/APP/SITO/sw.js. L'app si apre anche senza rete; i dati non passano da qui.
+const VERSIONE = 'app-sport-2';
 const GUSCIO = ['./', './index.html', './manifest.webmanifest', './icona-192.png', './icona-512.png'];
 const ATTESA_RETE_MS = 3000;
 
