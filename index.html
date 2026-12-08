@@ -225,7 +225,7 @@ const TABN = {seduta: 'Seduta', corpo: 'Peso e misure', storico: 'Storico', gior
 const VIEWS = Object.values(MODS).flat();
 const S = {db: null, scheda: null, D: null, sedute: [], corpo: [], diete: [], lista: {fatto: {}}, abituali: {voci: []}, ledit: false, date: fmt(new Date()), g: null, cur: null, dirty: false,
   mod: 'all', tab: 'seduta', last: {}, ready: {scheda: false, sedute: false, corpo: false, dieta: false, diete: false},
-  dcur: null, dst: '', lst: '', arm: null};
+  dcur: null, dst: '', lst: '', arm: null, alt: null};
 
 const giorno = () => S.scheda?.giorni.find(x => x.g === S.g);
 function week() {
@@ -272,13 +272,26 @@ function saver(stat, ms) {
 }
 
 /* ---------- seduta ---------- */
-function openDate(date) {
+function openDate(date, gf) {
   S.date = date; $('#data').value = date;
+  if (S.alt && S.alt.dopo !== date) S.alt = null;
   const doc = S.sedute.find(x => x.id === date);
   const wd = GK[parseD(date).getDay()];
-  S.g = doc?.g || (wd === 'dom' ? 'lun' : wd);
+  const vuoto = !doc || !Object.keys(doc.esercizi || {}).length;
+  S.g = (vuoto && gf) || doc?.g || (wd === 'dom' ? 'lun' : wd);
   S.cur = doc ? structuredClone({data: doc.data, g: doc.g, esercizi: doc.esercizi || {}}) : {data: date, g: S.g, esercizi: {}};
+  S.cur.g = S.g;
   S.dirty = false; S.st = ''; renderSeduta(); head();
+}
+function dataDelGiorno(g) {
+  const d = parseD(S.date);
+  d.setDate(d.getDate() - (d.getDay() + 6) % 7 + ['lun', 'mar', 'mer', 'gio', 'ven', 'sab'].indexOf(g));
+  return fmt(d);
+}
+function altLibera() {
+  const a = S.alt; if (!a || a.dopo !== S.date) return false;
+  const od = S.sedute.find(x => x.id === a.da);
+  return !od || !Object.keys(od.esercizi || {}).length || od.g === a.g;
 }
 function lastTime(id) {
   for (const s of S.sedute) {
@@ -298,7 +311,8 @@ function renderSeduta() {
   const wd = GK[parseD(S.date).getDay()];
   let h = S.date > sc.fine ? `<p class="msg warn">Il meso ${esc(sc.meso)} è finito il ${dm(sc.fine)}: finché Claude non carica la scheda nuova, qui resta questa.</p>` : '';
   h += `<div class="days">${days}</div>`;
-  if (wd === 'dom') h += '<p class="msg">Domenica: riposo. Se registri una seduta, scegli il giorno della scheda.</p>';
+  if (altLibera()) h += `<p class="rule">Data spostata al ${dm(S.date)}. <button type="button" class="lnk" data-a="qui">Fatta il ${dm(S.alt.da)}? Registrala lì</button></p>`;
+  if (wd === 'dom') h += '<p class="msg">Domenica: riposo. Per una seduta fatta oggi scegli il giorno della scheda, poi «Registrala lì».</p>';
   h += `<h2 class="focus">${esc(g.focus)}</h2><p class="rule">${esc(sc.settimane[w - 1] || '')}</p>`;
   if (g.riscaldamento.length) h += `<details><summary>Riscaldamento</summary><ul>${g.riscaldamento.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>`;
   h += g.esercizi.map(e => exCard(e, w, g)).join('');
@@ -419,7 +433,14 @@ $('#seduta').addEventListener('input', ev => {
 });
 $('#seduta').addEventListener('click', ev => {
   const b = ev.target.closest('button'); if (!b) return;
-  if (b.dataset.g) { S.g = b.dataset.g; S.cur.g = S.g; renderSeduta(); if (Object.keys(S.cur.esercizi).length) touch(); return; }
+  if (b.dataset.g) {
+    const g = b.dataset.g, nd = dataDelGiorno(g);
+    if (nd !== S.date) { S.alt = {da: S.date, dopo: nd, g}; cambiaData(nd); return; }
+    if (g === S.g) return;
+    if (Object.keys(clean(S.cur)).length) { note(`Il ${dm(S.date)} c'è già una seduta (${GN[S.g]}): per cambiarla, svuota prima le serie.`, true); return; }
+    S.g = g; S.cur.g = g; renderSeduta(); return;
+  }
+  if (b.dataset.a === 'qui') { const a = S.alt; S.alt = null; if (a) cambiaData(a.da, a.g); return; }
   const art = b.closest('.ex'); if (!art) return;
   const id = art.dataset.id, e = giorno().esercizi.find(x => x.id === id), x = exOf(id);
   if (b.dataset.a === 'ok') {
@@ -687,14 +708,15 @@ function tab(t) {
 }
 $('#mods').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) tab(S.last[b.dataset.mod] || MODS[b.dataset.mod][0]); });
 $('#tabs').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) tab(b.dataset.tab); });
-$('#data').addEventListener('change', async ev => {
-  const v = ev.target.value; if (!v) return;
+async function cambiaData(v, gf) {
+  note('');
   if (S.dirty) { clearTimeout(tSave); await save(); }
   await dsv.flush();
-  if (S.scheda) openDate(v); else S.date = v;
+  if (S.scheda) openDate(v, gf); else S.date = v;
   if (S.D) openGiorno(v);
   head();
-});
+}
+$('#data').addEventListener('change', ev => { const v = ev.target.value; if (v) cambiaData(v); });
 
 function onData() {
   if (!S.ready.scheda || !S.ready.sedute) return;
@@ -871,6 +893,20 @@ function nuovaDieta(j) {
   if (['giorno', 'settimana', 'lista'].includes(S.tab) && !document.activeElement?.closest?.('#giorno, #ab-add')) tab(S.tab);
   head();
 }
+/* Una tantum, 08/12/2026: la seduta di lunedì 07/12, scritta il giorno dopo, era finita sotto l'08/12 insieme a quella
+   di martedì. Si separa una volta, solo se il 07/12 non c'è ancora; si toglie quando non serve più. */
+function correggiSeduta0812() {
+  const da = 'sedute/2026-12-08', a = 'sedute/2026-12-07', x = Sync.docs[da], sc = S.scheda;
+  if (!Sync.meta.pieno || !x || !sc || Sync.docs[a] || S.dirty || saving) return;
+  if (Sync.coda.some(o => o.path === da || o.path === a)) return;
+  const lun = new Set((sc.giorni.find(g => g.g === 'lun')?.esercizi || []).map(e => e.id));
+  const es = x.esercizi || {}, via = Object.keys(es).filter(id => lun.has(id));
+  if (!via.length || via.length === Object.keys(es).length) return;
+  const ora = new Date().toISOString();
+  DB.doc(a).set({data: '2026-12-07', g: 'lun', meso: x.meso, settimana: x.settimana, esercizi: Object.fromEntries(via.map(id => [id, es[id]])), agg: ora});
+  DB.doc(da).set({...x, g: 'mar', esercizi: Object.fromEntries(Object.entries(es).filter(([id]) => !lun.has(id))), agg: ora});
+  if (S.cur?.data === '2026-12-08' || S.cur?.data === '2026-12-07') { document.activeElement?.blur?.(); openDate(S.date); }
+}
 async function aggiorna() {
   piede();
   if (!Sync.cfg.url) return;
@@ -878,6 +914,7 @@ async function aggiorna() {
   await ricevi(false);
   const [sc, di] = await Promise.all([prendiFile('scheda'), prendiFile('dieta')]);
   nuovaScheda(sc); nuovaDieta(di);
+  correggiSeduta0812();
   for (const p of Object.keys(Sync.docs)) if (p.startsWith('prova/')) DB.doc(p).delete();
   if (Sync.meta.pieno && !Sync.docs['spesa/abituali'] && !Sync.coda.some(o => o.path === 'spesa/abituali')) {
     const ab = await prendiFile('abituali');
