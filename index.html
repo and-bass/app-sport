@@ -105,6 +105,24 @@ th:first-child,td:first-child{text-align:left}
 .hist h3{font-size:15px;margin:0;text-transform:uppercase}
 .hist p{margin:3px 0;font-size:14px}
 .hist p span{color:var(--soft);font-size:13px}
+/* progressi */
+.duo{display:grid;grid-template-columns:1fr 1fr;margin:6px 0 4px}
+.duo button{font:700 12px "Space Grotesk",sans-serif;text-transform:uppercase;min-height:44px;border:0;border-bottom:2px solid var(--line);background:none;color:var(--soft);padding:0 4px}
+.duo button[aria-pressed=true]{color:var(--ink);border-color:var(--acc)}
+.radar{display:block;width:100%;max-width:460px;height:auto;margin:4px auto 0;overflow:visible;font-variant-numeric:tabular-nums}
+.radar text{font-family:"Space Grotesk",sans-serif}
+.radar .ax{cursor:pointer;outline:none}
+.radar .ax:focus-visible .hl{stroke:var(--acc)}
+.leg{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:12px;color:var(--soft);margin:4px 0 0}
+.leg span{display:inline-flex;align-items:center;gap:6px;min-height:24px}
+.pinfo{font-size:14px;margin:10px 0 0;min-height:44px;border-left:2px solid var(--line);padding:2px 0 2px 10px}
+.pinfo b{font-weight:500}
+.pinfo span{display:block;color:#a8a8a8;font-size:13px}
+.pr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;border-top:1px solid var(--line);padding:10px 0}
+.pr b{font-weight:500;font-size:15px;line-height:1.25}
+.pr .v{font-size:15px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pr p{margin:0;font-size:13px;color:#a8a8a8;font-variant-numeric:tabular-nums}
+.spark{width:88px;height:24px;display:block}
 /* dieta */
 .big{display:flex;align-items:baseline;gap:10px;margin:10px 0 2px}
 .kc{font-size:52px;line-height:1;font-weight:700;letter-spacing:-.02em}
@@ -191,6 +209,7 @@ label.it.on b{color:var(--soft);text-decoration:line-through}
     <div class="scroll"><table id="misure"></table></div>
   </section>
   <section id="storico" hidden></section>
+  <section id="progressi" hidden></section>
   <section id="giorno" hidden></section>
   <section id="settimana" hidden></section>
   <section id="lista" hidden></section>
@@ -220,12 +239,12 @@ const GK = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
 const GN = {lun: 'Lun', mar: 'Mar', mer: 'Mer', gio: 'Gio', ven: 'Ven', sab: 'Sab', dom: 'Dom'};
 const RPE = ['6', '6.5', '7', '7.5', '8', '8.5', '9', '9.5', '10'];
 const RIR = ['0', '1', '2', '3', '4'];
-const MODS = {all: ['seduta', 'corpo', 'storico'], die: ['giorno', 'settimana'], spe: ['lista']};
-const TABN = {seduta: 'Seduta', corpo: 'Peso e misure', storico: 'Storico', giorno: 'Giorno', settimana: 'Settimana', lista: 'Lista'};
+const MODS = {all: ['seduta', 'corpo', 'storico', 'progressi'], die: ['giorno', 'settimana'], spe: ['lista']};
+const TABN = {seduta: 'Seduta', corpo: 'Peso e misure', storico: 'Storico', progressi: 'Progressi', giorno: 'Giorno', settimana: 'Settimana', lista: 'Lista'};
 const VIEWS = Object.values(MODS).flat();
 const S = {db: null, scheda: null, D: null, sedute: [], corpo: [], diete: [], lista: {fatto: {}}, abituali: {voci: []}, ledit: false, date: fmt(new Date()), g: null, cur: null, dirty: false,
   mod: 'all', tab: 'seduta', last: {}, ready: {scheda: false, sedute: false, corpo: false, dieta: false, diete: false},
-  dcur: null, dst: '', lst: '', arm: null, alt: null};
+  dcur: null, dst: '', lst: '', arm: null, alt: null, pbase: 'meso', psel: null};
 
 const giorno = () => S.scheda?.giorni.find(x => x.g === S.g);
 function week() {
@@ -506,6 +525,174 @@ function renderStorico() {
 }
 $('#storico').addEventListener('click', ev => { const b = ev.target.closest('[data-open]'); if (b) { openDate(b.dataset.open); tab('seduta'); } });
 
+/* ---------- progressi: 1RM stimato, e confronto con una mediana pubblicata ----------
+   1RM stimato (e1RM) come nello studio di riferimento: Brzycki fino a 8 ripetizioni, Epley da 10, a metà fra le due
+   in mezzo; le ripetizioni comprendono quelle rimaste (RIR, o 10 − RPE: r da 6 in su è un RPE, fino a 4 un RIR).
+   Riferimento: Clark et al., BMC Sports Sci Med Rehabil 2026, doi 10.1186/s13102-026-02195-6, tabella S1
+   (CC BY-NC-ND 4.0): uomini di 36-59 anni, e1RM in kg ai percentili 10-90. Gli altri esercizi da rapporti
+   pubblicati, applicati uguali a ogni percentile (RAD). Per le zavorre conta il corpo: l'ultima pesata, altrimenti PESO0. */
+const PCT = [10, 20, 30, 40, 50, 60, 70, 80, 90];
+const BMC = {
+  squat: [87.28, 102.07, 114.91, 125, 136.08, 147.42, 160, 174.63, 200],
+  panca: [70, 81.3, 90, 98, 104.62, 111.58, 120, 130.92, 147.42],
+  stacco: [105.89, 125, 140, 151.29, 163.31, 176.9, 188.96, 204.12, 227.55]
+};
+const PESO0 = 83;
+const RAD = [  // in senso orario dall'alto: i tre sopra sono la parte alta del corpo, i tre sotto la bassa
+  {id: 'panca-piana-con-manubri', t: 'Panca manubri', b: 'panca', k: .83, x2: true, f: 'panca × 0,83, i due manubri sommati: Saeterbakken et al., J Sports Sci 2011'},
+  {id: 'strict-press-con-bilanciere-in-piedi', t: 'Strict press', b: 'panca', k: .559, f: 'panca × 0,559: Fischetti et al., J Phys Educ Sport 2019'},
+  {id: 'front-squat', t: 'Front squat', b: 'squat', k: .741, f: 'squat × 0,741: Bozkurt et al., Front Physiol 2026'},
+  {id: 'stacco-da-terra-classico', t: 'Stacco', b: 'stacco', k: 1, f: 'dalla tabella dello studio'},
+  {id: 'power-clean', t: 'Power clean', b: 'squat', k: 1 / 1.74, f: 'squat ÷ 1,74: Seitz et al., Int J Sports Physiol Perform 2014'},
+  {id: 'trazioni-zavorrate-presa-prona', t: 'Trazioni', b: 'panca', k: 1 / .977, f: 'panca ÷ 0,977, corpo compreso: Baker e Newton, J Strength Cond Res 2004'}
+];
+const zavorra = id => /zavorrat/.test(id);
+const pesoAl = data => S.corpo.find(c => c.id <= data && c.peso != null)?.peso ?? PESO0;
+function e1rm(kg, rip, r) {
+  const R = rip + (r == null ? 0 : r >= 6 ? 10 - r : r);
+  const b = kg * 36 / (37 - R), e = kg * (1 + R / 30);
+  return R <= 8 ? b : R >= 10 ? e : b + (e - b) * (R - 8) / 2;
+}
+function storia(id) {  // una voce per seduta, la serie migliore; dalla più vecchia
+  const out = [], zav = zavorra(id);
+  for (const s of S.sedute) {
+    const e = s.esercizi?.[id]; if (!e?.serie) continue;
+    const pc = zav ? pesoAl(s.id) : 0;
+    let best = null;
+    for (const x of e.serie) {
+      if (x.kg == null || !(x.rip > 0) || (!zav && !(x.kg > 0))) continue;
+      const v = e1rm(x.kg + pc, x.rip, x.r);
+      if (!best || v > best.v) best = {v, x};
+    }
+    if (best) out.push({data: s.id, pc, ...best});
+  }
+  return out.reverse();
+}
+function base(st) {
+  if (!st.length) return null;
+  if (S.pbase === 'tutto' || !S.scheda) return st[0];
+  return st.find(x => x.data >= S.scheda.inizio) || null;
+}
+const kg1 = v => show(v.toFixed(1));
+const segno = d => (d >= 0 ? '+' : '−') + kg1(Math.abs(d));
+const refDi = a => BMC[a.b].map(v => v * a.k);
+function percentile(v, ref) {
+  if (v < ref[0]) return 'sotto il 10° percentile';
+  if (v > ref[8]) return 'oltre il 90° percentile';
+  for (let i = 0; i < 8; i++) if (v <= ref[i + 1]) return '~' + Math.round(PCT[i] + 10 * (v - ref[i]) / (ref[i + 1] - ref[i])) + '° percentile';
+}
+const testoSerie = x => `${show(x.kg)} × ${x.rip}${x.r != null ? (x.r >= 6 ? ' @' : ' RIR ') + show(x.r) : ''}`;
+function valore(id, p, molt) {  // come si legge un 1RM stimato: per mano, zavorra, o kg
+  if (zavorra(id)) return segno(p.v - p.pc) + ' kg';
+  return molt === 2 ? '2 × ' + kg1(p.v) + ' kg' : kg1(p.v) + ' kg';
+}
+function radar(rows) {
+  const W = 360, cx = 180, R = 100, cy = 50 + R, H = cy + R + 46;
+  const tutti = rows.flatMap(r => [r.ora, r.era]).filter(x => x != null);
+  const M = Math.max(150, ...tutti.map(x => Math.ceil(x / 50) * 50));
+  const ang = i => (-90 + 60 * i) * Math.PI / 180;
+  const pt = (i, p) => [cx + Math.cos(ang(i)) * R * p / M, cy + Math.sin(ang(i)) * R * p / M];
+  const xy = q => q[0].toFixed(1) + ',' + q[1].toFixed(1);
+  const esa = p => RAD.map((_, i) => xy(pt(i, p))).join(' ');
+  const forma = (k, attr) => {
+    const q = rows.map((r, i) => r[k] == null ? null : pt(i, r[k]));
+    if (q.every(Boolean)) return `<polygon points="${q.map(xy).join(' ')}" ${attr}/>`;
+    let d = '';
+    for (let i = 0; i < 6; i++) { const a = q[i], b = q[(i + 1) % 6]; if (a && b) d += `M${xy(a)}L${xy(b)}`; }
+    return d ? `<path d="${d}" ${attr.replace(/fill="[^"]*"/, 'fill="none"')}/>` : '';
+  };
+  let g = '';
+  for (let p = 50; p <= M; p += 50) if (p !== 100) g += `<polygon points="${esa(p)}" fill="none" stroke="#262626"/>`;
+  RAD.forEach((_, i) => { g += `<line x1="${cx}" y1="${cy}" x2="${pt(i, M)[0].toFixed(1)}" y2="${pt(i, M)[1].toFixed(1)}" stroke="#262626"/>`; });
+  g += `<line x1="0" y1="${cy}" x2="${W}" y2="${cy}" stroke="#4a4a4a"/>`;
+  g += `<text x="0" y="${cy - 7}" font-size="11" font-weight="700" fill="#8a8a8a" letter-spacing=".06em">UPPER</text><text x="0" y="${cy + 16}" font-size="11" font-weight="700" fill="#8a8a8a" letter-spacing=".06em">LOWER</text>`;
+  for (let p = 50; p <= M; p += 50) g += `<text x="${(cx + R * p / M * .866 + 3).toFixed(1)}" y="${cy - 4}" font-size="10" fill="#8a8a8a" stroke="#000" stroke-width="3" paint-order="stroke">${p}</text>`;
+  g += `<polygon points="${esa(100)}" fill="none" stroke="#f4f4f4" stroke-opacity=".55" stroke-dasharray="3 3"/>`;
+  g += forma('era', 'fill="none" stroke="#8a8a8a" stroke-width="2" stroke-linejoin="round"');
+  g += forma('ora', 'fill="#c8ff00" fill-opacity=".12" stroke="#c8ff00" stroke-width="2" stroke-linejoin="round"');
+  rows.forEach((r, i) => {
+    const [vx, vy] = pt(i, M), side = i === 0 || i === 3 ? 0 : i < 3 ? 1 : -1;
+    const lx = side ? vx + side * 8 : vx, an = side > 0 ? 'start' : side < 0 ? 'end' : 'middle';
+    const ly = i === 0 ? vy - 24 : i === 3 ? vy + 18 : vy - 3;
+    const bw = 92, bx = side > 0 ? lx - 4 : side < 0 ? lx - bw + 4 : lx - bw / 2, by = ly - 15;
+    const q = r.ora != null ? pt(i, r.ora) : null, sel = S.psel === i;
+    const lab = `${r.a.t}: ${r.ora == null ? 'nessun dato' : r.val + ', ' + Math.round(r.ora) + ' per cento della mediana'}`;
+    g += `<g class="ax" data-i="${i}" tabindex="0" role="button" aria-pressed="${sel}" aria-label="${esc(lab)}">`;
+    g += `<rect class="hl" x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw}" height="36" fill="#000" fill-opacity="0" stroke="${sel ? '#f4f4f4' : 'none'}"/>`;
+    if (q) g += `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="20" fill="#000" fill-opacity="0"/>`;
+    g += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${an}" font-size="12" font-weight="700" fill="${r.ora == null ? '#8a8a8a' : '#f4f4f4'}">${esc(r.a.t)}</text>`;
+    g += `<text x="${lx.toFixed(1)}" y="${(ly + 15).toFixed(1)}" text-anchor="${an}" font-size="12" fill="#a8a8a8">${r.ora == null ? '—' : esc(r.val)}</text>`;
+    if (q) g += `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="${sel ? 6 : 4}" fill="#c8ff00" stroke="#000" stroke-width="2"/>`;
+    g += '</g>';
+  });
+  return `<svg class="radar" viewBox="0 0 ${W} ${H}" role="group" aria-label="Forza stimata rispetto alla mediana">${g}</svg>`;
+}
+function spark(st) {
+  const p = st.slice(-12); if (p.length < 2) return '';
+  const vs = p.map(x => x.v), lo = Math.min(...vs), hi = Math.max(...vs);
+  const X = i => 3 + i * 82 / (p.length - 1), Y = v => hi === lo ? 12 : 20 - (v - lo) / (hi - lo) * 16;
+  return `<svg class="spark" viewBox="0 0 88 24" aria-hidden="true"><polyline points="${p.map((x, i) => X(i).toFixed(1) + ',' + Y(x.v).toFixed(1)).join(' ')}" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-linejoin="round"/><circle cx="${X(p.length - 1).toFixed(1)}" cy="${Y(p.at(-1).v).toFixed(1)}" r="3" fill="#c8ff00"/></svg>`;
+}
+function renderProgressi() {
+  const el = $('#progressi');
+  if (!S.sedute.length) { el.innerHTML = '<p class="msg">Ancora nessuna seduta registrata.</p>'; return; }
+  const meso = S.pbase === 'meso' && S.scheda;
+  const rows = RAD.map(a => {
+    const st = storia(a.id), ora = st.at(-1), b = base(st), m = a.x2 ? 2 : 1, ref = refDi(a);
+    return {a, st, o: ora, b, ref, ora: ora ? ora.v * m / ref[4] * 100 : null, era: b ? b.v * m / ref[4] * 100 : null, val: ora ? valore(a.id, ora, m) : ''};
+  });
+  const conDato = rows.filter(r => r.ora != null).sort((x, y) => x.ora - y.ora);
+  let h = `<h2 class="focus">Forza stimata</h2><p class="rule">1RM stimato dalla serie migliore di ogni seduta. Confronto: uomini di 36–59 anni che si allenano; 100% è la mediana.</p>`;
+  h += `<div class="duo" role="group" aria-label="Confronto con"><button type="button" data-pb="meso" aria-pressed="${S.pbase === 'meso'}">Dall'inizio del meso</button><button type="button" data-pb="tutto" aria-pressed="${S.pbase === 'tutto'}">Dal primo dato</button></div>`;
+  h += radar(rows);
+  h += `<div class="leg"><span><svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" stroke="#c8ff00" stroke-width="2"/></svg>Ultima seduta</span><span><svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" stroke="#8a8a8a" stroke-width="2"/></svg>${meso ? `Inizio meso ${esc(S.scheda.meso)}` : 'Primo dato'}</span><span><svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" stroke="#f4f4f4" stroke-opacity=".55" stroke-dasharray="3 3"/></svg>Mediana</span></div>`;
+  const s = S.psel != null ? rows[S.psel] : null;
+  if (s && s.o) {
+    const d = s.b && s.b !== s.o ? `${segno(s.o.v - s.b.v)} kg dal ${dm(s.b.data)}` : 'primo dato del confronto';
+    h += `<p class="pinfo" aria-live="polite"><b>${esc(s.a.t)}</b> ${esc(s.val)} il ${dm(s.o.data)}, da ${esc(testoSerie(s.o.x))}${zavorra(s.a.id) ? ` con ${kg1(s.o.pc)} kg di corpo` : ''}<span>${Math.round(s.ora)}% della mediana (${s.a.x2 ? '2 × ' + kg1(s.ref[4] / 2) : kg1(s.ref[4])} kg) · ${percentile(s.o.v * (s.a.x2 ? 2 : 1), s.ref)} · ${d}</span></p>`;
+  } else if (s) h += `<p class="pinfo" aria-live="polite"><b>${esc(s.a.t)}</b> nessuna serie registrata nell'app.</p>`;
+  else if (conDato.length > 1) h += `<p class="pinfo" aria-live="polite">Più indietro: <b>${esc(conDato[0].a.t)}</b>, ${Math.round(conDato[0].ora)}% · più avanti: <b>${esc(conDato.at(-1).a.t)}</b>, ${Math.round(conDato.at(-1).ora)}%<span>Tocca un esercizio per i dettagli.</span></p>`;
+  else h += '<p class="pinfo" aria-live="polite">Tocca un esercizio per i dettagli.</p>';
+  const gr = new Map(), rad = new Set(RAD.map(a => a.id));
+  for (const g of S.scheda?.giorni || []) {
+    const k = /^(UPPER|BRACCIA|SPALLE)/i.test(g.focus) ? 'Upper body' : /^LOWER/i.test(g.focus) ? 'Lower body' : 'Addome';
+    for (const e of g.esercizi) if (![...gr.values()].some(l => l.some(x => x.id === e.id))) (gr.get(k) || gr.set(k, []).get(k)).push({id: e.id, nome: e.nome});
+  }
+  const visti = new Set([...gr.values()].flat().map(x => x.id)), fuori = [];
+  for (const sd of S.sedute) for (const [id, e] of Object.entries(sd.esercizi || {})) if (!visti.has(id)) { visti.add(id); fuori.push({id, nome: e.nome}); }
+  if (fuori.length) gr.set('Fuori dalla scheda in corso', fuori);
+  for (const [k, l] of gr) {
+    const righe = l.map(({id, nome}) => {
+      const st = storia(id); if (!st.length) return '';
+      const o = st.at(-1), b = base(st), a = RAD.find(x => x.id === id), m = a?.x2 ? 2 : 1;
+      const d = b && b !== o ? `${segno(o.v - b.v)} kg dal ${dm(b.data)}` : b ? `primo dato ${meso ? 'del meso' : ''}`.trim() : `nessun dato ${meso ? 'nel meso' : ''}`.trim();
+      const r = a ? ` · ${Math.round(o.v * m / refDi(a)[4] * 100)}% della mediana` : '';
+      return `<div class="pr"><b>${esc(nome)}</b><span class="v">${esc(valore(id, o, rad.has(id) ? m : 1))}</span><p>${dm(o.data)}, ${esc(testoSerie(o.x))} · ${esc(d)}${r}</p>${spark(st)}</div>`;
+    }).join('');
+    if (righe) h += `<h2>${esc(k)}</h2>${righe}`;
+  }
+  h += `<details><summary>Come si legge e da dove vengono i numeri</summary><ul class="ul">
+    <li>Il 1RM stimato viene dalla serie migliore della seduta: ripetizioni fatte più quelle rimaste (RIR, o 10 − RPE); formula di Brzycki fino a 8, di Epley da 10, a metà fra le due in mezzo, come nello studio di riferimento.</li>
+    <li>Per trazioni e dip il numero è la zavorra: il 1RM stimato col corpo, meno il peso del corpo. Nel grafico invece conta il totale, come nello studio da cui viene il riferimento.</li>
+    <li>Nel grafico il centro è 0 e l'esagono tratteggiato è la mediana: metà del campione solleva meno, metà di più. Un vertice rientrato è un esercizio indietro rispetto agli altri.</li>
+    <li>Riferimento: Clark et al., BMC Sports Sci Med Rehabil 2026 (doi 10.1186/s13102-026-02195-6), tabella S1: uomini di 36–59 anni che registrano i loro sollevamenti online, 8.419 persone; squat, panca e stacco, percentili dal 10° al 90°.</li>
+    ${RAD.map(a => `<li>${esc(a.t)}: ${esc(a.f)}.</li>`).join('')}
+    <li>Limiti: il peso corporeo non entra (le tabelle per kg di peso dello studio non sono ancora uscite); i rapporti vengono da gruppi di 12–42 persone allenate e si applicano uguali a ogni percentile; per le zavorre conta il corpo, dall'ultima pesata in «Peso e misure», altrimenti ${PESO0} kg; il campione ha dichiarato solo le ripetizioni fatte, qui contano anche quelle rimaste, quindi il confronto ti favorisce di poco.</li>
+  </ul></details>`;
+  el.innerHTML = h;
+}
+$('#progressi').addEventListener('click', ev => {
+  const b = ev.target.closest('[data-pb]');
+  if (b) { S.pbase = b.dataset.pb; renderProgressi(); return; }
+  const a = ev.target.closest('.ax'); if (!a) return;
+  const i = +a.dataset.i; S.psel = S.psel === i ? null : i; renderProgressi();
+  if (ev.detail === 0) $(`#progressi .ax[data-i="${i}"]`)?.focus();
+});
+$('#progressi').addEventListener('keydown', ev => {
+  const a = ev.target.closest?.('.ax');
+  if (a && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); a.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 0})); }
+});
+
 /* ---------- dieta: i conti come Dieta_Generatore.py ---------- */
 const rhe = x => { const f = Math.floor(x); return Math.abs(x - f - .5) < 1e-9 ? (f % 2 ? f + 1 : f) : Math.round(x); };
 const geq = (k, gb) => 5 * rhe(S.D.alimenti.base[1] * gb / 100 / S.D.alimenti[k][1] * 100 / 5);
@@ -702,6 +889,7 @@ function tab(t) {
   if (t === 'seduta') renderSeduta();
   if (t === 'corpo') { renderCorpo(); fillCorpo(); }
   if (t === 'storico') renderStorico();
+  if (t === 'progressi') renderProgressi();
   if (t === 'giorno') { if (!S.dcur) openGiorno(S.date); renderGiorno(); }
   if (t === 'settimana') renderSettimana();
   if (t === 'lista') renderLista();
@@ -725,6 +913,7 @@ function onData() {
   const busy = S.dirty || saving || document.activeElement?.closest?.('#seduta');
   if (!busy && doc && JSON.stringify(doc.esercizi) !== JSON.stringify(clean(S.cur))) openDate(S.date);
   if (S.tab === 'storico') renderStorico();
+  if (S.tab === 'progressi') renderProgressi();
 }
 function onDiete() {
   if (!S.D || !S.ready.diete) return;
@@ -881,6 +1070,7 @@ function nuovaScheda(j) {
   const era = S.scheda; S.ready.scheda = true;
   if (!j || JSON.stringify(j) === JSON.stringify(era)) { if (!era) { renderSeduta(); head(); } return; }
   S.scheda = j; head();
+  if (S.tab === 'progressi') renderProgressi();
   if (!S.ready.sedute) return;
   if (!era || !S.cur || (!S.dirty && !document.activeElement?.closest?.('#seduta'))) openDate(S.date);
 }
@@ -893,20 +1083,6 @@ function nuovaDieta(j) {
   if (['giorno', 'settimana', 'lista'].includes(S.tab) && !document.activeElement?.closest?.('#giorno, #ab-add')) tab(S.tab);
   head();
 }
-/* Una tantum, 08/12/2026: la seduta di lunedì 07/12, scritta il giorno dopo, era finita sotto l'08/12 insieme a quella
-   di martedì. Si separa una volta, solo se il 07/12 non c'è ancora; si toglie quando non serve più. */
-function correggiSeduta0812() {
-  const da = 'sedute/2026-12-08', a = 'sedute/2026-12-07', x = Sync.docs[da], sc = S.scheda;
-  if (!Sync.meta.pieno || !x || !sc || Sync.docs[a] || S.dirty || saving) return;
-  if (Sync.coda.some(o => o.path === da || o.path === a)) return;
-  const lun = new Set((sc.giorni.find(g => g.g === 'lun')?.esercizi || []).map(e => e.id));
-  const es = x.esercizi || {}, via = Object.keys(es).filter(id => lun.has(id));
-  if (!via.length || via.length === Object.keys(es).length) return;
-  const ora = new Date().toISOString();
-  DB.doc(a).set({data: '2026-12-07', g: 'lun', meso: x.meso, settimana: x.settimana, esercizi: Object.fromEntries(via.map(id => [id, es[id]])), agg: ora});
-  DB.doc(da).set({...x, g: 'mar', esercizi: Object.fromEntries(Object.entries(es).filter(([id]) => !lun.has(id))), agg: ora});
-  if (S.cur?.data === '2026-12-08' || S.cur?.data === '2026-12-07') { document.activeElement?.blur?.(); openDate(S.date); }
-}
 async function aggiorna() {
   piede();
   if (!Sync.cfg.url) return;
@@ -914,7 +1090,6 @@ async function aggiorna() {
   await ricevi(false);
   const [sc, di] = await Promise.all([prendiFile('scheda'), prendiFile('dieta')]);
   nuovaScheda(sc); nuovaDieta(di);
-  correggiSeduta0812();
   for (const p of Object.keys(Sync.docs)) if (p.startsWith('prova/')) DB.doc(p).delete();
   if (Sync.meta.pieno && !Sync.docs['spesa/abituali'] && !Sync.coda.some(o => o.path === 'spesa/abituali')) {
     const ab = await prendiFile('abituali');
@@ -937,6 +1112,7 @@ async function start() {
   DB.collection('corpo').orderBy('data', 'desc').limit(500).onSnapshot(snap => {
     S.corpo = snap.docs.map(d => ({id: d.id, ...d.data()})); S.ready.corpo = true;
     if (S.tab === 'corpo') { renderCorpo(); if (document.activeElement?.closest?.('#fc') == null) fillCorpo(); }
+    if (S.tab === 'progressi') renderProgressi();
   });
   DB.collection('dieta').orderBy('data', 'desc').limit(120).onSnapshot(snap => {
     S.diete = snap.docs.map(d => ({id: d.id, ...d.data()})); S.ready.diete = true; onDiete();
