@@ -101,10 +101,6 @@ th{font-weight:400;color:var(--dim);font-size:11px;text-transform:uppercase}
 th:first-child,td:first-child{text-align:left}
 .stack td{white-space:normal;text-align:left;vertical-align:top}
 .stack td.num{text-align:right;white-space:nowrap}
-.hist{border-top:1px solid var(--line);padding:12px 0}
-.hist h3{font-size:15px;margin:0;text-transform:uppercase}
-.hist p{margin:3px 0;font-size:14px}
-.hist p span{color:var(--soft);font-size:13px}
 /* progressi */
 .duo{display:grid;grid-template-columns:1fr 1fr;margin:6px 0 4px}
 .duo button{font:700 12px "Space Grotesk",sans-serif;text-transform:uppercase;min-height:44px;border:0;border-bottom:2px solid var(--line);background:none;color:var(--soft);padding:0 4px}
@@ -208,7 +204,6 @@ label.it.on b{color:var(--soft);text-decoration:line-through}
     <h2>Misure registrate</h2>
     <div class="scroll"><table id="misure"></table></div>
   </section>
-  <section id="storico" hidden></section>
   <section id="progressi" hidden></section>
   <section id="giorno" hidden></section>
   <section id="settimana" hidden></section>
@@ -239,8 +234,8 @@ const GK = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
 const GN = {lun: 'Lun', mar: 'Mar', mer: 'Mer', gio: 'Gio', ven: 'Ven', sab: 'Sab', dom: 'Dom'};
 const RPE = ['6', '6.5', '7', '7.5', '8', '8.5', '9', '9.5', '10'];
 const RIR = ['0', '1', '2', '3', '4'];
-const MODS = {all: ['seduta', 'corpo', 'storico', 'progressi'], die: ['giorno', 'settimana'], spe: ['lista']};
-const TABN = {seduta: 'Seduta', corpo: 'Peso e misure', storico: 'Storico', progressi: 'Progressi', giorno: 'Giorno', settimana: 'Settimana', lista: 'Lista'};
+const MODS = {all: ['seduta', 'corpo', 'progressi'], die: ['giorno', 'settimana'], spe: ['lista']};
+const TABN = {seduta: 'Seduta', corpo: 'Peso e misure', progressi: 'Progressi', giorno: 'Giorno', settimana: 'Settimana', lista: 'Lista'};
 const VIEWS = Object.values(MODS).flat();
 const S = {db: null, scheda: null, D: null, sedute: [], corpo: [], diete: [], lista: {fatto: {}}, abituali: {voci: []}, ledit: false, date: fmt(new Date()), g: null, cur: null, dirty: false,
   mod: 'all', tab: 'seduta', last: {}, ready: {scheda: false, sedute: false, corpo: false, dieta: false, diete: false},
@@ -512,18 +507,6 @@ $('#fc').addEventListener('submit', async ev => {
   catch (e) { st.textContent = 'Non salvato: riprova fra poco.'; }
   $('#c-salva').disabled = false;
 });
-
-/* ---------- storico ---------- */
-function renderStorico() {
-  const el = $('#storico');
-  if (!S.sedute.length) { el.innerHTML = '<p class="msg">Ancora nessuna seduta registrata.</p>'; return; }
-  el.innerHTML = S.sedute.slice(0, 40).map(s => {
-    const g = S.scheda?.giorni.find(x => x.g === s.g);
-    const ex = Object.entries(s.esercizi || {}).filter(([, e]) => e.serie?.length || e.nota).map(([, e]) => `<p>${esc(e.nome)} <span>${esc(e.serie.map(setTxt).join(' · '))}${e.nota ? ' — ' + esc(e.nota) : ''}</span></p>`).join('');
-    return `<div class="hist"><h3>${esc(GN[s.g] || '')} ${dm(s.id)} · ${esc(g?.focus || '')}</h3>${ex}<button type="button" class="lnk" data-open="${esc(s.id)}">Apri la seduta</button></div>`;
-  }).join('');
-}
-$('#storico').addEventListener('click', ev => { const b = ev.target.closest('[data-open]'); if (b) { openDate(b.dataset.open); tab('seduta'); } });
 
 /* ---------- progressi: 1RM stimato, e confronto con una mediana pubblicata ----------
    1RM stimato (e1RM) come nello studio di riferimento: Brzycki fino a 8 ripetizioni, Epley da 10, a metà fra le due
@@ -905,7 +888,6 @@ function tab(t) {
   head();
   if (t === 'seduta') renderSeduta();
   if (t === 'corpo') { renderCorpo(); fillCorpo(); }
-  if (t === 'storico') renderStorico();
   if (t === 'progressi') renderProgressi();
   if (t === 'giorno') { if (!S.dcur) openGiorno(S.date); renderGiorno(); }
   if (t === 'settimana') renderSettimana();
@@ -929,7 +911,6 @@ function onData() {
   const doc = S.sedute.find(x => x.id === S.date);
   const busy = S.dirty || saving || document.activeElement?.closest?.('#seduta');
   if (!busy && doc && JSON.stringify(doc.esercizi) !== JSON.stringify(clean(S.cur))) openDate(S.date);
-  if (S.tab === 'storico') renderStorico();
   if (S.tab === 'progressi') renderProgressi();
 }
 function onDiete() {
