@@ -553,7 +553,7 @@ function e1rm(kg, rip, r) {
   const b = kg * 36 / (37 - R), e = kg * (1 + R / 30);
   return R <= 8 ? b : R >= 10 ? e : b + (e - b) * (R - 8) / 2;
 }
-function storia(id) {  // una voce per seduta, la serie migliore; dalla più vecchia
+function storia(id) {  // una voce per seduta, la serie migliore, più le settimane del Diario prima dell'app; dalla più vecchia
   const out = [], zav = zavorra(id);
   for (const s of S.sedute) {
     const e = s.esercizi?.[id]; if (!e?.serie) continue;
@@ -566,7 +566,19 @@ function storia(id) {  // una voce per seduta, la serie migliore; dalla più vec
     }
     if (best) out.push({data: s.id, pc, ...best});
   }
-  return out.reverse();
+  const app = new Set(out.map(q => q.data));
+  for (const d of S.scheda?.storico?.voci || []) {
+    if (d.id !== id || app.has(d.data) || d.kg == null || !(d.rip > 0)) continue;
+    const pc = zav ? pesoAl(d.data) : 0;
+    out.push({data: d.data, pc, v: e1rm(d.kg + pc, d.rip, d.r), x: {kg: d.kg, rip: d.rip, r: d.r}, dia: d});
+  }
+  return out.sort((a, b) => a.data < b.data ? -1 : a.data > b.data ? 1 : 0);
+}
+function daDiario(q) {  // da dove viene una voce del Diario: cosa è scritto e cosa viene dalla scheda
+  if (!q.dia) return '';
+  const a = (q.dia.ass || '').split(','), rip = a.includes('rip'), rr = a.includes('r');
+  const t = [rip && rr ? 'ripetizioni e RPE della scheda' : rip ? 'ripetizioni della scheda' : rr ? 'RPE della scheda' : '', q.dia.r == null ? 'RPE non scritto' : ''].filter(Boolean).join(', ');
+  return ' (Diario' + (t ? ', ' + t : '') + ')';
 }
 function base(st) {
   if (!st.length) return null;
@@ -631,7 +643,9 @@ function spark(st) {
   const p = st.slice(-12); if (p.length < 2) return '';
   const vs = p.map(x => x.v), lo = Math.min(...vs), hi = Math.max(...vs);
   const X = i => 3 + i * 82 / (p.length - 1), Y = v => hi === lo ? 12 : 20 - (v - lo) / (hi - lo) * 16;
-  return `<svg class="spark" viewBox="0 0 88 24" aria-hidden="true"><polyline points="${p.map((x, i) => X(i).toFixed(1) + ',' + Y(x.v).toFixed(1)).join(' ')}" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-linejoin="round"/><circle cx="${X(p.length - 1).toFixed(1)}" cy="${Y(p.at(-1).v).toFixed(1)}" r="3" fill="#c8ff00"/></svg>`;
+  const pt = i => X(i).toFixed(1) + ',' + Y(p[i].v).toFixed(1), n = p.length - 1, k = p.findLastIndex(x => x.dia);
+  const linea = (a, b, tratto) => b > a ? `<polyline points="${Array.from({length: b - a + 1}, (_, j) => pt(a + j)).join(' ')}" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-linejoin="round"${tratto ? ' stroke-dasharray="2 2"' : ''}/>` : '';
+  return `<svg class="spark" viewBox="0 0 88 24" aria-hidden="true">${k < 0 ? linea(0, n) : linea(0, Math.min(k + 1, n), true) + linea(Math.min(k + 1, n), n)}<circle cx="${X(p.length - 1).toFixed(1)}" cy="${Y(p.at(-1).v).toFixed(1)}" r="3" fill="#c8ff00"/></svg>`;
 }
 function renderProgressi() {
   const el = $('#progressi');
@@ -648,8 +662,9 @@ function renderProgressi() {
   h += `<div class="leg"><span><svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" stroke="#c8ff00" stroke-width="2"/></svg>Ultima seduta</span><span><svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" stroke="#8a8a8a" stroke-width="2"/></svg>${meso ? `Inizio meso ${esc(S.scheda.meso)}` : 'Primo dato'}</span><span><svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" stroke="#f4f4f4" stroke-opacity=".55" stroke-dasharray="3 3"/></svg>Mediana</span></div>`;
   const s = S.psel != null ? rows[S.psel] : null;
   if (s && s.o) {
-    const d = s.b && s.b !== s.o ? `${segno(s.o.v - s.b.v)} kg dal ${dm(s.b.data)}` : 'primo dato del confronto';
-    h += `<p class="pinfo" aria-live="polite"><b>${esc(s.a.t)}</b> ${esc(s.val)} il ${dm(s.o.data)}, da ${esc(testoSerie(s.o.x))}${zavorra(s.a.id) ? ` con ${kg1(s.o.pc)} kg di corpo` : ''}<span>${Math.round(s.ora)}% della mediana (${s.a.x2 ? '2 × ' + kg1(s.ref[4] / 2) : kg1(s.ref[4])} kg) · ${percentile(s.o.v * (s.a.x2 ? 2 : 1), s.ref)} · ${d}</span></p>`;
+    const d = s.b && s.b !== s.o ? `${segno(s.o.v - s.b.v)} kg dal ${dm(s.b.data)}${s.b.dia ? ' (Diario)' : ''}` : 'primo dato del confronto';
+    const test = S.scheda?.storico?.test?.[s.a.id];
+    h += `<p class="pinfo" aria-live="polite"><b>${esc(s.a.t)}</b> ${esc(s.val)} il ${dm(s.o.data)}, da ${esc(testoSerie(s.o.x))}${esc(daDiario(s.o))}${zavorra(s.a.id) ? ` con ${kg1(s.o.pc)} kg di corpo` : ''}<span>${Math.round(s.ora)}% della mediana (${s.a.x2 ? '2 × ' + kg1(s.ref[4] / 2) : kg1(s.ref[4])} kg) · ${percentile(s.o.v * (s.a.x2 ? 2 : 1), s.ref)} · ${d}${test ? ' · 1RM testato ' + esc(test) : ''}</span></p>`;
   } else if (s) h += `<p class="pinfo" aria-live="polite"><b>${esc(s.a.t)}</b> nessuna serie registrata nell'app.</p>`;
   else if (conDato.length > 1) h += `<p class="pinfo" aria-live="polite">Più indietro: <b>${esc(conDato[0].a.t)}</b>, ${Math.round(conDato[0].ora)}% · più avanti: <b>${esc(conDato.at(-1).a.t)}</b>, ${Math.round(conDato.at(-1).ora)}%<span>Tocca un esercizio per i dettagli.</span></p>`;
   else h += '<p class="pinfo" aria-live="polite">Tocca un esercizio per i dettagli.</p>';
@@ -667,12 +682,14 @@ function renderProgressi() {
       const o = st.at(-1), b = base(st), a = RAD.find(x => x.id === id), m = a?.x2 ? 2 : 1;
       const d = b && b !== o ? `${segno(o.v - b.v)} kg dal ${dm(b.data)}` : b ? `primo dato ${meso ? 'del meso' : ''}`.trim() : `nessun dato ${meso ? 'nel meso' : ''}`.trim();
       const r = a ? ` · ${Math.round(o.v * m / refDi(a)[4] * 100)}% della mediana` : '';
-      return `<div class="pr"><b>${esc(nome)}</b><span class="v">${esc(valore(id, o, rad.has(id) ? m : 1))}</span><p>${dm(o.data)}, ${esc(testoSerie(o.x))} · ${esc(d)}${r}</p>${spark(st)}</div>`;
+      return `<div class="pr"><b>${esc(nome)}</b><span class="v">${esc(valore(id, o, rad.has(id) ? m : 1))}</span><p>${dm(o.data)}, ${esc(testoSerie(o.x))}${o.dia ? ' (Diario)' : ''} · ${esc(d)}${r}</p>${spark(st)}</div>`;
     }).join('');
     if (righe) h += `<h2>${esc(k)}</h2>${righe}`;
   }
+  h += `<p class="rule">Nelle linee, il tratteggio sono le settimane dal Diario, prima dell'app.</p>`;
   h += `<details><summary>Come si legge e da dove vengono i numeri</summary><ul class="ul">
     <li>Il 1RM stimato viene dalla serie migliore della seduta: ripetizioni fatte più quelle rimaste (RIR, o 10 − RPE); formula di Brzycki fino a 8, di Epley da 10, a metà fra le due in mezzo, come nello studio di riferimento.</li>
+    <li>Prima dell'app, dal 24/08 al 06/12, i carichi vengono dal Diario. Dove il Diario non scrive ripetizioni o RPE, valgono le ripetizioni minime e l'RPE massimo della scheda di quella settimana: è la stima più bassa. Il Power Clean del meso 3, senza RPE, conta come serie a cedimento.</li>
     <li>Per trazioni e dip il numero è la zavorra: il 1RM stimato col corpo, meno il peso del corpo. Nel grafico invece conta il totale, come nello studio da cui viene il riferimento.</li>
     <li>Nel grafico il centro è 0 e l'esagono tratteggiato è la mediana: metà del campione solleva meno, metà di più. Un vertice rientrato è un esercizio indietro rispetto agli altri.</li>
     <li>Riferimento: Clark et al., BMC Sports Sci Med Rehabil 2026 (doi 10.1186/s13102-026-02195-6), tabella S1: uomini di 36–59 anni che registrano i loro sollevamenti online, 8.419 persone; squat, panca e stacco, percentili dal 10° al 90°.</li>
