@@ -817,6 +817,26 @@ const lsv = saver(t => { S.lst = t; const s = $('#lst'); if (s) s.textContent = 
 const ltouch = () => lsv.touch(() => ['spesa/lista', {fatto: Object.fromEntries(Object.entries(S.lista.fatto).filter(([, v]) => v)), agg: new Date().toISOString()}]);
 const asv = saver(t => { S.lst = t; const s = $('#lst'); if (s) s.textContent = t; }, 400);
 const atouch = () => asv.touch(() => ['spesa/abituali', {voci: S.abituali.voci.map(v => ({k: v.k, nome: v.nome})), agg: new Date().toISOString()}]);
+/* Correzione una tantum dell'11/12/2026, chiesta da Andrea («la spesa va aggiornata e allineata alla dieta / la carne va tolta»):
+   dagli abituali escono la carne e il ragù, ed entrano i prodotti della settimana base della dieta v10 che mancavano, ognuno
+   accanto ai simili. Parte solo finché ci sono le voci di carne con le chiavi della nota di Keep (k07, k08, k11, k12, k28):
+   fatta una volta non si ripete, e una voce rimessa a mano ha una chiave nuova. Da togliere alla prossima versione. */
+const AB1211 = {via: {k07: 'carne rossa', k08: 'carne bianca', k11: 'bresaola', k12: 'fesa tacchino', k28: 'ragù'},
+  nuove: [['k04', 'z01', 'Frutta di stagione'], ['k10', 'z02', 'Tofu'], ['z02', 'z03', 'Seitan'], ['k15', 'z04', 'Fiocchi di latte'],
+    ['k24', 'z05', "Fiocchi d'avena"], ['k29', 'z06', 'Ceci'], ['z06', 'z07', 'Lupini'], ['k39', 'z08', 'Noci']]};
+function allineaAbituali1211() {
+  const doc = Sync.docs['spesa/abituali'], via = AB1211.via;
+  if (!Array.isArray(doc?.voci) || asv.dirty || asv.busy || Sync.coda.some(o => o.path === 'spesa/abituali')) return;
+  const carne = v => via[v.k] === String(v.nome).toLowerCase();
+  if (!doc.voci.some(carne)) return;
+  const voci = doc.voci.filter(v => !carne(v)).map(v => ({k: v.k, nome: v.nome}));
+  for (const [dopo, k, nome] of AB1211.nuove) {
+    if (voci.some(v => v.k === k || v.nome.toLowerCase() === nome.toLowerCase())) continue;
+    const i = voci.findIndex(v => v.k === dopo);
+    voci.splice(i < 0 ? voci.length : i + 1, 0, {k, nome});
+  }
+  DB.doc('spesa/abituali').set({voci, agg: new Date().toISOString()});
+}
 function chiaviLista() { return [...S.abituali.voci.map(v => 'a:' + v.k), ...(S.D ? S.D.spesa.righe.map(r => r.k) : [])]; }
 function contaLista() { const ks = chiaviLista(); return `${ks.filter(k => S.lista.fatto[k]).length} di ${ks.length} nel carrello`; }
 const casella = (k, on, testo) => `<label class="it${on ? ' on' : ''}"><input type="checkbox" data-k="${esc(k)}"${on ? ' checked' : ''}><span class="bx" aria-hidden="true"></span><span class="tx">${testo}</span></label>`;
@@ -1085,7 +1105,7 @@ async function aggiorna() {
   piede();
   if (!Sync.cfg.url) return;
   await invia();
-  await ricevi(false);
+  const ricevuto = await ricevi(false);
   const [sc, di] = await Promise.all([prendiFile('scheda'), prendiFile('dieta')]);
   nuovaScheda(sc); nuovaDieta(di);
   for (const p of Object.keys(Sync.docs)) if (p.startsWith('prova/')) DB.doc(p).delete();
@@ -1094,6 +1114,7 @@ async function aggiorna() {
     if (Array.isArray(ab?.voci) && ab.voci.length && !Sync.docs['spesa/abituali'])
       DB.doc('spesa/abituali').set({voci: ab.voci.map((v, i) => ({k: String(v.k || 's' + i), nome: String(v.nome || v).slice(0, 80)})), agg: new Date().toISOString()});
   }
+  if (ricevuto) allineaAbituali1211();
 }
 
 async function start() {
