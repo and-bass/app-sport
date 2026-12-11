@@ -153,8 +153,11 @@ label.it.on b{color:var(--soft);text-decoration:line-through}
 .ab{display:flex;gap:14px;align-items:center;border-top:1px solid var(--line);min-height:48px;font-size:15px}
 .ab span{flex:1}
 .ab .lnk:disabled{color:var(--dim)}
+.ab select,.add select{flex:0 0 8.5em;width:8.5em;min-height:40px;padding:4px 6px;font-size:14px}
+.stag{margin:2px 0 8px}
+.stag b{font-weight:500;color:var(--ink)}
 .add{display:flex;gap:8px;margin:10px 0 4px}
-.add input{flex:1}
+.add input{flex:1;min-width:0}
 .add .btn{margin-top:0;padding:0 16px}
 #setup{border:1px solid var(--acc);padding:12px 14px;margin:0 0 16px}
 #setup p{margin:0 0 10px;font-size:14px}
@@ -256,7 +259,7 @@ function head() {
     const b = new Date(a); b.setDate(b.getDate() + 6);
     w.textContent = `${S.scheda.titolo} · S${k} · ${dm(fmt(a))}–${dm(fmt(b))}`;
   } else if (S.mod === 'die') w.textContent = S.D ? `${S.D.titolo} · ${S.D.versione}` : 'Caricamento della dieta…';
-  else w.textContent = 'Abituali e lista della dieta' + (S.D ? ' · ' + S.D.versione : '');
+  else w.textContent = 'Lista della spesa' + (S.D ? ' · ' + S.D.versione : '');
 }
 
 /* ---------- salvataggio a coda, per un documento alla volta ---------- */
@@ -812,58 +815,96 @@ function renderSettimana() {
     <h2>Scambi 1:1, se manca qualcosa</h2><ul class="ul">${S.D.scambi.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
 }
 
-/* ---------- spesa: abituali e lista della dieta ---------- */
+/* ---------- spesa: lista della dieta e abituali per classe ---------- */
+/* Il cibo viene tutto dalla lista della dieta; gli abituali tengono le classi del tracker spese fuori dal cibo (foglio Scontrini). */
+const CLASSI = ['Cane', 'Integratori', 'Casa', 'Altro'];
+const classe = v => CLASSI.includes(v.c) ? v.c : 'Altro';
+const opzClassi = sel => CLASSI.map(c => `<option${c === sel ? ' selected' : ''}>${c}</option>`).join('');
+const MESE = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 const lsv = saver(t => { S.lst = t; const s = $('#lst'); if (s) s.textContent = t; }, 400);
 const ltouch = () => lsv.touch(() => ['spesa/lista', {fatto: Object.fromEntries(Object.entries(S.lista.fatto).filter(([, v]) => v)), agg: new Date().toISOString()}]);
 const asv = saver(t => { S.lst = t; const s = $('#lst'); if (s) s.textContent = t; }, 400);
-const atouch = () => asv.touch(() => ['spesa/abituali', {voci: S.abituali.voci.map(v => ({k: v.k, nome: v.nome})), agg: new Date().toISOString()}]);
-/* Correzione una tantum dell'11/12/2026, chiesta da Andrea («la spesa va aggiornata e allineata alla dieta / la carne va tolta»):
-   dagli abituali escono la carne e il ragù, ed entrano i prodotti della settimana base della dieta v10 che mancavano, ognuno
-   accanto ai simili. Parte solo finché ci sono le voci di carne con le chiavi della nota di Keep (k07, k08, k11, k12, k28):
-   fatta una volta non si ripete, e una voce rimessa a mano ha una chiave nuova. Da togliere alla prossima versione. */
-const AB1211 = {via: {k07: 'carne rossa', k08: 'carne bianca', k11: 'bresaola', k12: 'fesa tacchino', k28: 'ragù'},
-  nuove: [['k04', 'z01', 'Frutta di stagione'], ['k10', 'z02', 'Tofu'], ['z02', 'z03', 'Seitan'], ['k15', 'z04', 'Fiocchi di latte'],
-    ['k24', 'z05', "Fiocchi d'avena"], ['k29', 'z06', 'Ceci'], ['z06', 'z07', 'Lupini'], ['k39', 'z08', 'Noci']]};
-function allineaAbituali1211() {
-  const doc = Sync.docs['spesa/abituali'], via = AB1211.via;
-  if (!Array.isArray(doc?.voci) || asv.dirty || asv.busy || Sync.coda.some(o => o.path === 'spesa/abituali')) return;
-  const carne = v => via[v.k] === String(v.nome).toLowerCase();
-  if (!doc.voci.some(carne)) return;
-  const voci = doc.voci.filter(v => !carne(v)).map(v => ({k: v.k, nome: v.nome}));
-  for (const [dopo, k, nome] of AB1211.nuove) {
-    if (voci.some(v => v.k === k || v.nome.toLowerCase() === nome.toLowerCase())) continue;
-    const i = voci.findIndex(v => v.k === dopo);
-    voci.splice(i < 0 ? voci.length : i + 1, 0, {k, nome});
+const atouch = () => asv.touch(() => ['spesa/abituali', {voci: S.abituali.voci.map(v => ({k: v.k, nome: v.nome, ...(v.c ? {c: v.c} : {})})), agg: new Date().toISOString()}]);
+/* Correzione una tantum dell'11/12/2026 (2), chiesta da Andrea («io per la spesa lascerei solamente quelli presenti nella dieta /
+   poi aggiungerei le classi in più (tipo cane, casa etc..)», poi «cingomme e caramelle toglilo»): il cibo, l'acqua e i sali minerali
+   passano alla lista della dieta, e gli abituali tengono casa e cane. Ogni voce della nota di Keep, riconosciuta per chiave e nome,
+   esce o prende la sua classe; una voce scritta a mano va in Altro. Parte solo finché c'è una voce senza classe: fatta una volta
+   non si ripete. Prende il posto di allineaAbituali1211, che sul telefono è partita (64 voci senza carne, copia per Claude
+   dell'11/12). Da togliere alla prossima versione. */
+const AB1211 = {
+  Casa: {k50: 'alcohol', k51: 'carta', k52: 'sapone', k53: 'spray igiene', k54: 'ascelle', k55: 'dentifricio', k56: 'spazzolino',
+    k57: 'filo interdentale', k58: 'cotton buds', k59: 'crema mani', k60: 'acqua ossigenata'},
+  Cane: {k61: 'crocchette'},
+  via: {k01: 'verdure', k02: 'cipolle', k03: 'patate americane', k04: 'banane', k05: 'limoni', k06: 'limette', k07: 'carne rossa',
+    k08: 'carne bianca', k09: 'pesce', k10: 'salmone', k11: 'bresaola', k12: 'fesa tacchino', k13: 'uova', k14: 'albume',
+    k15: 'yogurt greco', k16: 'parmigiano', k17: 'latte avena', k18: 'gnocchi patate 90%', k19: 'pane bianco lievito madre',
+    k20: 'pane integrale', k21: 'pasta', k22: 'riso basmati', k23: 'gallette', k24: 'muesli', k25: 'plasmon', k26: 'passata',
+    k27: 'concentrato', k28: 'ragù', k29: 'lenticchie', k30: 'soia', k31: 'olive t', k32: 'olio evo', k33: 'sale', k34: 'miele',
+    k35: 'marmellata', k36: 'burro arachidi', k37: 'crema nocciole', k38: 'anacardi salati', k39: 'mandorle', k40: 'datteri',
+    k41: 'frutta disidratata', k42: 'frutti rossi disidratati', k43: 'cioccolato 85%', k44: 'budino milkpro', k45: 'pancake milkpro',
+    k46: 'sali minerali', k47: 'cingomma', k48: 'caramelle balsamiche', k49: 'acqua', z01: 'frutta di stagione', z02: 'tofu',
+    z03: 'seitan', z04: 'fiocchi di latte', z05: "fiocchi d'avena", z06: 'ceci', z07: 'lupini', z08: 'noci'}};
+function classiAbituali1211() {
+  const doc = Sync.docs['spesa/abituali'];
+  if (!Array.isArray(doc?.voci) || !doc.voci.some(v => !v.c) || asv.dirty || asv.busy || Sync.coda.some(o => o.path === 'spesa/abituali')) return;
+  const e = (m, v) => m[v.k] === String(v.nome).toLowerCase();
+  const voci = [];
+  for (const v of doc.voci) {
+    if (v.c) voci.push({k: v.k, nome: v.nome, c: v.c});
+    else if (!e(AB1211.via, v)) voci.push({k: v.k, nome: v.nome, c: e(AB1211.Casa, v) ? 'Casa' : e(AB1211.Cane, v) ? 'Cane' : 'Altro'});
   }
   DB.doc('spesa/abituali').set({voci, agg: new Date().toISOString()});
 }
-function chiaviLista() { return [...S.abituali.voci.map(v => 'a:' + v.k), ...(S.D ? S.D.spesa.righe.map(r => r.k) : [])]; }
+function chiaviLista() { return [...(S.D ? S.D.spesa.righe.map(r => r.k) : []), ...S.abituali.voci.map(v => 'a:' + v.k)]; }
 function contaLista() { const ks = chiaviLista(); return `${ks.filter(k => S.lista.fatto[k]).length} di ${ks.length} nel carrello`; }
 const casella = (k, on, testo) => `<label class="it${on ? ' on' : ''}"><input type="checkbox" data-k="${esc(k)}"${on ? ' checked' : ''}><span class="bx" aria-hidden="true"></span><span class="tx">${testo}</span></label>`;
+/* le scelte del mese da Dieta.md §5: la stagione del mese, meno le voci che hanno un mese loro e non è questo */
+function stagione(st) {
+  const m = new Date().getMonth() + 1, s = (st || []).find(x => x.mesi.includes(m)); if (!s) return '';
+  const voci = l => l.filter(v => !v.m || v.m.includes(m)).map(v => esc(v.n)).join(', ');
+  return `<p class="rule stag">Di stagione a ${MESE[m - 1]}: <b>verdure</b> ${voci(s.verdure)} · <b>frutta</b> ${voci(s.frutta)}. Cipolle e limoni tutto l'anno.</p>`;
+}
+function rigaDieta(r, f) {
+  const info = [r.negozio, r.formato, r.prezzo != null ? eur(r.prezzo) + ' €' : '', r.fonte].filter(Boolean).map(esc).join(' · ');
+  const sett = !r.fuori ? `A settimana ${esc(r.q)} · ~${eur(r.euro)} €` : r.q ? `A settimana ${esc(r.q)} · ~${eur(r.euro)} €, fuori dal conto` : 'Sempre in casa';
+  return casella(r.k, f[r.k], `<b>${esc(r.prodotto)}</b>${info ? `<small>${info}</small>` : ''}<small>${sett}</small>${r.alt ? `<small class="alt">→ ${esc(r.alt)}</small>` : ''}`);
+}
 function renderLista() {
   const el = $('#lista'), f = S.lista.fatto, voci = S.abituali.voci;
   let h = `<div class="row"><span class="rule" id="lconta">${contaLista()}</span><button type="button" class="lnk${S.arm === 'giro' ? ' arm' : ''}" data-a="giro">${S.arm === 'giro' ? 'Conferma: togli tutte le spunte' : 'Nuovo giro'}</button></div>`;
-  h += '<h2 class="focus sec">Abituali</h2>';
-  if (S.ledit) {
-    h += voci.map((v, i) => `<div class="ab"><span>${esc(v.nome)}</span><button type="button" class="lnk" data-a="su" data-i="${i}" aria-label="Sposta su: ${esc(v.nome)}"${i ? '' : ' disabled'}>Su</button><button type="button" class="lnk" data-a="via" data-i="${i}" aria-label="Togli: ${esc(v.nome)}">Togli</button></div>`).join('');
-    h += '<form class="add" id="ab-add"><input id="ab-nome" placeholder="Prodotto da aggiungere" autocomplete="off" enterkeyhint="done" aria-label="Prodotto da aggiungere"><button class="btn" type="submit">Aggiungi</button></form>';
-  } else {
-    h += voci.length ? voci.map(v => casella('a:' + v.k, f['a:' + v.k], `<b>${esc(v.nome)}</b>`)).join('') : '<p class="rule">Ancora vuota: tocca «Modifica gli abituali» per scrivere i prodotti che compri spesso.</p>';
-  }
-  h += `<button type="button" class="lnk" data-a="edit">${S.ledit ? 'Fine modifica' : 'Modifica gli abituali'}</button>`;
   if (S.D) {
     const sp = S.D.spesa;
-    h += `<h2 class="focus sec">Dalla dieta</h2><p class="rule">La settimana base consuma ~${eur(sp.totale - sp.whey)} € senza la whey (${eur(sp.totale)} € con la whey): non è un giro di spesa, le confezioni durano più settimane. • = prezzo letto su uno scontrino.</p>`;
+    h += `<h2 class="focus sec">Dalla dieta</h2><p class="rule">La settimana base consuma ~${eur(sp.totale - sp.whey)} € senza la whey (${eur(sp.totale)} € con la whey): non è un giro di spesa, le confezioni durano più settimane. Acqua e «sempre in casa» fuori dal conto. • = prezzo letto su uno scontrino.</p>`;
     for (const g of sp.ordine) {
       const rs = sp.righe.filter(r => r.gruppo === g); if (!rs.length) continue;
-      h += `<h2>${esc(g)}</h2>` + rs.map(r => casella(r.k, f[r.k], `<b>${esc(r.prodotto)}</b><small>${esc(r.negozio)} · ${esc(r.formato)} · ${eur(r.prezzo)} € · ${esc(r.fonte)}</small><small>A settimana ${esc(r.q)} · ~${eur(r.euro)} €</small>${r.alt ? `<small class="alt">→ ${esc(r.alt)}</small>` : ''}`)).join('');
+      h += g === 'Condimenti' ? '<h2 class="focus sec">Condimenti</h2><p class="rule">Da tenere in casa: fuori dai conti della dieta.</p>' : `<h2>${esc(g)}</h2>`;
+      if (g === 'Frutta e verdura') h += stagione(sp.stagioni);
+      h += rs.map(r => rigaDieta(r, f)).join('');
     }
   } else if (S.ready.dieta) h += '<p class="msg warn">La lista della dieta non è ancora arrivata: serve il collegamento allo script, con la rete.</p>';
+  h += '<h2 class="focus sec">Abituali</h2><p class="rule">Fuori dalla dieta, con le classi del tracker spese.</p>';
+  if (S.ledit) {
+    for (const c of CLASSI) {
+      const ii = voci.map((v, i) => i).filter(i => classe(voci[i]) === c); if (!ii.length) continue;
+      h += `<h2>${c}</h2>` + ii.map((i, n) => `<div class="ab"><span>${esc(voci[i].nome)}</span><select class="sel" data-a="cl" data-i="${i}" aria-label="Classe: ${esc(voci[i].nome)}">${opzClassi(c)}</select><button type="button" class="lnk" data-a="su" data-i="${i}" aria-label="Sposta su: ${esc(voci[i].nome)}"${n ? '' : ' disabled'}>Su</button><button type="button" class="lnk" data-a="via" data-i="${i}" aria-label="Togli: ${esc(voci[i].nome)}">Togli</button></div>`).join('');
+    }
+    h += `<form class="add" id="ab-add"><input id="ab-nome" placeholder="Prodotto da aggiungere" autocomplete="off" enterkeyhint="done" aria-label="Prodotto da aggiungere"><select class="sel" id="ab-cl" aria-label="Classe del prodotto">${opzClassi(S.acl || 'Casa')}</select><button class="btn" type="submit">Aggiungi</button></form>`;
+  } else {
+    for (const c of CLASSI) {
+      const vs = voci.filter(v => classe(v) === c); if (!vs.length) continue;
+      h += `<h2>${c}</h2>` + vs.map(v => casella('a:' + v.k, f['a:' + v.k], `<b>${esc(v.nome)}</b>`)).join('');
+    }
+    if (!voci.length) h += '<p class="rule">Ancora vuota: tocca «Modifica gli abituali» per scrivere i prodotti che compri spesso.</p>';
+  }
+  h += `<button type="button" class="lnk" data-a="edit">${S.ledit ? 'Fine modifica' : 'Modifica gli abituali'}</button>`;
   h += `<p class="status" id="lst">${esc(S.lst)}</p>`;
   el.innerHTML = h;
 }
 $('#lista').addEventListener('change', ev => {
-  const t = ev.target; if (!t.dataset.k) return;
+  const t = ev.target;
+  if (t.id === 'ab-cl') { S.acl = t.value; return; }
+  if (t.dataset.a === 'cl') { const v = S.abituali.voci[+t.dataset.i]; if (v) { v.c = t.value; atouch(); renderLista(); } return; }
+  if (!t.dataset.k) return;
   S.lista.fatto[t.dataset.k] = t.checked; t.closest('label').classList.toggle('on', t.checked);
   $('#lconta').textContent = contaLista(); ltouch();
 });
@@ -879,9 +920,11 @@ $('#lista').addEventListener('click', ev => {
     const v = vv.splice(+b.dataset.i, 1)[0];
     if (v && S.lista.fatto['a:' + v.k]) { delete S.lista.fatto['a:' + v.k]; ltouch(); }
     atouch(); renderLista();
-  } else if (a === 'su') {
-    const i = +b.dataset.i; if (i < 1) return;
-    [vv[i - 1], vv[i]] = [vv[i], vv[i - 1]]; atouch(); renderLista();
+  } else if (a === 'su') {   // sale sopra la voce precedente della stessa classe
+    const i = +b.dataset.i, c = classe(vv[i] || {});
+    let j = i - 1; while (j >= 0 && classe(vv[j]) !== c) j--;
+    if (j < 0) return;
+    [vv[j], vv[i]] = [vv[i], vv[j]]; atouch(); renderLista();
   }
 });
 $('#lista').addEventListener('submit', ev => {
@@ -889,7 +932,8 @@ $('#lista').addEventListener('submit', ev => {
   ev.preventDefault();
   const nome = $('#ab-nome').value.trim().replace(/\s+/g, ' ').slice(0, 80); if (!nome) return;
   if (S.abituali.voci.some(v => v.nome.toLowerCase() === nome.toLowerCase())) { $('#ab-nome').value = ''; return; }
-  S.abituali.voci.push({k: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), nome});
+  const c = CLASSI.includes($('#ab-cl')?.value) ? $('#ab-cl').value : 'Altro'; S.acl = c;
+  S.abituali.voci.push({k: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), nome, c});
   atouch(); renderLista(); $('#ab-nome').focus();
 });
 let tArm = 0;
@@ -1098,7 +1142,7 @@ function nuovaDieta(j) {
     S.D = j; head();
     if (S.dcur && !dsv.dirty && !document.activeElement?.closest?.('#giorno')) openGiorno(S.dcur.data); else onDiete();
   }
-  if (['giorno', 'settimana', 'lista'].includes(S.tab) && !document.activeElement?.closest?.('#giorno, #ab-add')) tab(S.tab);
+  if (['giorno', 'settimana', 'lista'].includes(S.tab) && !document.activeElement?.closest?.('#giorno, #ab-add, .ab')) tab(S.tab);
   head();
 }
 async function aggiorna() {
@@ -1112,9 +1156,9 @@ async function aggiorna() {
   if (Sync.meta.pieno && !Sync.docs['spesa/abituali'] && !Sync.coda.some(o => o.path === 'spesa/abituali')) {
     const ab = await prendiFile('abituali');
     if (Array.isArray(ab?.voci) && ab.voci.length && !Sync.docs['spesa/abituali'])
-      DB.doc('spesa/abituali').set({voci: ab.voci.map((v, i) => ({k: String(v.k || 's' + i), nome: String(v.nome || v).slice(0, 80)})), agg: new Date().toISOString()});
+      DB.doc('spesa/abituali').set({voci: ab.voci.map((v, i) => ({k: String(v.k || 's' + i), nome: String(v.nome || v).slice(0, 80), ...(CLASSI.includes(v.c) ? {c: v.c} : {})})), agg: new Date().toISOString()});
   }
-  if (ricevuto) allineaAbituali1211();
+  if (ricevuto) classiAbituali1211();
 }
 
 async function start() {
@@ -1140,7 +1184,7 @@ async function start() {
     const d = snap.docs.find(x => x.id === 'lista'), a = snap.docs.find(x => x.id === 'abituali');
     if (!lsv.dirty && !lsv.busy) S.lista = {fatto: {...(d?.data().fatto || {})}};
     if (!asv.dirty && !asv.busy) S.abituali = {voci: (a?.data().voci || []).map(v => ({...v}))};
-    if (S.tab === 'lista' && !document.activeElement?.closest?.('#ab-add')) renderLista();
+    if (S.tab === 'lista' && !document.activeElement?.closest?.('#ab-add, .ab')) renderLista();
   });
   tab(t0);
   setup(!Sync.cfg.url); piede();
