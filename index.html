@@ -22,6 +22,7 @@
 :root{color-scheme:dark;--bg:#000;--ink:#f4f4f4;--soft:#8a8a8a;--dim:#4a4a4a;--line:#262626;--fill:#121212;--acc:#c8ff00}
 *{box-sizing:border-box;min-width:0;border-radius:0}
 html,body{margin:0;background:#000}
+html,body{overscroll-behavior-x:none}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 "Space Grotesk",system-ui,sans-serif;overflow-x:clip;padding-bottom:88px}
 .num,.meta,.set .n,#tt,.sh,.wk,th,td,.status,.last,input,select,.kc{font-variant-numeric:tabular-nums}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -189,7 +190,7 @@ label.it.on b{color:var(--soft);text-decoration:line-through}
   <div id="setup" hidden></div>
   <section id="seduta"></section>
   <section id="corpo" hidden>
-    <p class="msg">Peso: ogni mattina, dopo il bagno, prima di mangiare e bere, stessa bilancia nello stesso punto. Misure ogni 2 settimane, al mattino a digiuno, mai dopo l'allenamento; lato destro, due letture per punto, si scrive la media.</p>
+    <p class="msg">Peso e misure: una volta al mese, la prima domenica, insieme alle foto. Al mattino a digiuno, dopo il bagno, mai dopo l'allenamento; stessa bilancia nello stesso punto; misure sul lato destro, due letture per punto, si scrive la media.</p>
     <form id="fc">
       <div class="grid">
         <label>Data<input type="date" id="c-data"></label>
@@ -413,8 +414,28 @@ async function save() {
   if (again) save();
 }
 
-/* ---------- timer ---------- */
+/* ---------- timer ----------
+   tEnd is a clock time, kept in localStorage too: closing the app or a page frozen by Android
+   no longer loses the rest. While it runs, the screen stays on (Wake Lock), so the beep comes. */
 let tEnd = 0, tInt = 0, actx = null, beep = null;
+const TK = 'app.timer';
+const salvaTimer = () => { try { localStorage.setItem(TK, JSON.stringify({end: tEnd, label: $('#tl').textContent})); } catch (_) {} };
+const togliTimer = () => { try { localStorage.removeItem(TK); } catch (_) {} };
+const corre = () => !$('#timer').hidden && !$('#timer').classList.contains('end');
+let wl = null, wlP = null, wlOn = false, tWl = 0;
+function tienimiAcceso() {
+  wlOn = true; clearTimeout(tWl);
+  if (wl || wlP || !navigator.wakeLock || document.hidden) return;
+  wlP = navigator.wakeLock.request('screen').then(l => {
+    wlP = null;
+    if (!wlOn) { l.release().catch(() => {}); return; }
+    wl = l; l.addEventListener('release', () => { if (wl === l) wl = null; });
+  }, () => { wlP = null; });
+}
+function lasciaSpegnere(ms = 0) {
+  clearTimeout(tWl);
+  tWl = setTimeout(() => { wlOn = false; const l = wl; wl = null; l?.release().catch(() => {}); }, ms);
+}
 function sched() {
   try {
     if (beep) { beep.stop(); beep = null; }
@@ -428,6 +449,7 @@ function sched() {
 function startTimer(sec, label) {
   try { actx ??= new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch (_) { actx = null; }
   tEnd = Date.now() + sec * 1000; $('#tl').textContent = label; $('#timer').hidden = false; $('#timer').classList.remove('end');
+  salvaTimer(); tienimiAcceso();
   sched(); clearInterval(tInt); tick(); tInt = setInterval(tick, 250);
 }
 function tick() {
@@ -436,11 +458,32 @@ function tick() {
   if (left === 0 && !$('#timer').classList.contains('end')) {
     $('#timer').classList.add('end'); clearInterval(tInt);
     try { navigator.vibrate?.([300, 150, 300]); } catch (_) {}
+    lasciaSpegnere(30000);
   }
 }
-$('#tm').onclick = () => { tEnd -= 15000; sched(); tick(); };
-$('#tp').onclick = () => { if ($('#timer').classList.contains('end')) { tEnd = Date.now(); $('#timer').classList.remove('end'); clearInterval(tInt); tInt = setInterval(tick, 250); } tEnd += 15000; sched(); tick(); };
-$('#tx').onclick = () => { clearInterval(tInt); try { beep?.stop(); } catch (_) {} beep = null; $('#timer').hidden = true; };
+/* back from the background or from a closed app: the countdown starts again from the clock;
+   a rest ended less than 10 minutes ago shows as ended, an older one is dropped */
+function riprendiTimer() {
+  let t = null; try { t = JSON.parse(localStorage.getItem(TK)); } catch (_) {}
+  if (!t?.end) return;
+  if (Date.now() - t.end > 600e3) { togliTimer(); return; }
+  tEnd = t.end; $('#tl').textContent = t.label || ''; $('#timer').hidden = false;
+  if (tEnd > Date.now()) { $('#timer').classList.remove('end'); tienimiAcceso(); clearInterval(tInt); tick(); tInt = setInterval(tick, 250); }
+  else { $('#timer').classList.add('end'); $('#tt').textContent = '0:00'; }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !corre()) return;
+  try { actx?.resume(); } catch (_) {}
+  sched(); tienimiAcceso(); tick();
+});
+// after a reload the sound needs a touch first: the first one switches it on again
+document.addEventListener('pointerdown', () => {
+  if (actx || !corre()) return;
+  try { actx = new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); sched(); } catch (_) { actx = null; }
+}, {capture: true, passive: true});
+$('#tm').onclick = () => { tEnd -= 15000; salvaTimer(); sched(); tick(); };
+$('#tp').onclick = () => { if ($('#timer').classList.contains('end')) { tEnd = Date.now(); $('#timer').classList.remove('end'); clearInterval(tInt); tInt = setInterval(tick, 250); } tEnd += 15000; salvaTimer(); tienimiAcceso(); sched(); tick(); };
+$('#tx').onclick = () => { clearInterval(tInt); try { beep?.stop(); } catch (_) {} beep = null; $('#timer').hidden = true; togliTimer(); lasciaSpegnere(); };
 
 $('#seduta').addEventListener('input', ev => {
   const t = ev.target, art = t.closest('.ex'); if (!art) return;
@@ -969,6 +1012,36 @@ async function cambiaData(v, gf) {
 }
 $('#data').addEventListener('change', ev => { const v = ev.target.value; if (v) cambiaData(v); });
 
+/* ---------- scorrere fra i giorni ----------
+   In Seduta and in Dieta > Giorno a horizontal swipe moves the date by one day, like the date field:
+   to the left the next day, to the right the one before; Seduta skips Sunday. Not from the screen
+   edges (Android's Back), nor on the field being typed in (a moved touch never opens a field),
+   notes, side-scrolling tables, tabs and timer; mostly vertical = scroll.
+   overscroll-behavior-x keeps the browser from reading a horizontal swipe as Back. */
+let sw0 = null, swT = null, swQ = Promise.resolve();
+const NOSW = 'textarea, .scroll, .tabs, #mods, #timer';
+document.addEventListener('touchstart', ev => {
+  sw0 = null;
+  if (ev.touches.length !== 1 || (S.tab !== 'seduta' && S.tab !== 'giorno')) return;
+  const t = ev.touches[0];
+  if (t.clientX < 32 || t.clientX > innerWidth - 32 || ev.target.closest?.(NOSW)) return;
+  if (ev.target === document.activeElement && ev.target.matches?.('input, select')) return;
+  sw0 = {x: t.clientX, y: t.clientY, t: Date.now()};
+}, {passive: true});
+document.addEventListener('touchend', ev => {
+  const a = sw0; sw0 = null;
+  if (!a || ev.touches.length) return;
+  const t = ev.changedTouches[0], dx = t.clientX - a.x, dy = t.clientY - a.y;
+  if (Math.abs(dx) < 70 || Math.abs(dx) < 2 * Math.abs(dy) || Date.now() - a.t > 800) return;
+  // quick swipes queue up: each one starts from the date the previous one is going to
+  const d = parseD(swT || S.date), k = dx < 0 ? 1 : -1;
+  d.setDate(d.getDate() + k);
+  if (S.tab === 'seduta' && d.getDay() === 0) d.setDate(d.getDate() + k);
+  const v = fmt(d); swT = v;
+  swQ = swQ.then(() => cambiaData(v)).catch(() => {}).then(() => { if (swT === v) swT = null; });
+}, {passive: true});
+document.addEventListener('touchcancel', () => { sw0 = null; }, {passive: true});
+
 function onData() {
   if (!S.ready.scheda || !S.ready.sedute) return;
   if (!S.cur) { openDate(S.date); return; }
@@ -1202,6 +1275,7 @@ addEventListener('online', () => aggiorna());
 addEventListener('offline', piede);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 fillCorpo();
+riprendiTimer();
 start();
 }
 </script>
